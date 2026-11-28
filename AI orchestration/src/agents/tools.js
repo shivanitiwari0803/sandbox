@@ -5,13 +5,15 @@ import * as z from "zod";
 
 export const listFiles = tool(
   async ({}, config) => {
+
+    const writer = config.writer()
     const projectId = config?.context?.projectId;
 
     if (!projectId) {
       throw new Error("Project ID is missing");
     }
 
-    console.log("[Tool] list_files started");
+    writer("listing files")
 
     const response = await axios.get(
       `http://sandbox-service-${projectId}:3000/list-files`,
@@ -22,7 +24,8 @@ export const listFiles = tool(
 
     const files = response.data.files;
 
-    console.log(`[Tool] Found ${files.length} files`);
+    writer(`Found ${files.length} files`)
+
 
     return JSON.stringify(files);
   },
@@ -38,7 +41,9 @@ export const listFiles = tool(
 
 export const readFiles = tool(
   async ({ files }, config) => {
+    const writer = config.writer()
     const projectId = config?.context?.projectId;
+    
 
     if (!projectId) {
       throw new Error("Project ID is missing");
@@ -50,7 +55,7 @@ export const readFiles = tool(
       throw new Error("Maximum 5 files allowed per read operation");
     }
 
-    console.log(`[Tool] Reading ${uniqueFiles.length} files`);
+    writer(`Reading ${uniqueFiles.length} files`);
 
     const response = await axios.get(
       `http://sandbox-service-${projectId}:3000/read-files`,
@@ -62,7 +67,7 @@ export const readFiles = tool(
       }
     );
 
-    console.log("[Tool] File reading completed");
+        writer("File reading completed");
 
     return JSON.stringify(response.data.files);
   },
@@ -86,6 +91,7 @@ export const readFiles = tool(
 
 export const updateFiles = tool(
   async ({ files }, config) => {
+    const writer = config.writer()
     const projectId = config?.context?.projectId;
 
     if (!projectId) {
@@ -102,7 +108,7 @@ export const updateFiles = tool(
       throw new Error("Duplicate file paths are not allowed");
     }
 
-    console.log("[AI] update_files called:", filePaths);
+    writer("update_files called:", filePaths);
 
     const response = await axios.patch(
       `http://sandbox-service-${projectId}:3000/update-files`,
@@ -114,7 +120,7 @@ export const updateFiles = tool(
       }
     );
 
-    console.log("[AI] Files processed:", response.data.results?.length);
+    writer("Files processed:", response.data.results?.length);
 
     return `Done. Files updated: ${filePaths.join(", ")}. Task complete. Do not call any more tools.`;
   },
