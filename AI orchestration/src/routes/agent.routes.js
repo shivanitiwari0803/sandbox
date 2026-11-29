@@ -1,6 +1,8 @@
 import { Router } from "express";
 import agent from "../agents/code.agent.js";
 import axios from "axios";
+import { makePlan } from "../pipeline/planner.js";
+import { runPipeline } from "../pipeline/runner.js";
 
 const agentRouter = Router();
 
@@ -48,7 +50,7 @@ function getRetryDelayMs(error) {
     if (match) {
       seconds = match[2] === "ms" ? parseFloat(match[1]) / 1000 : parseFloat(match[1]);
     }
-    return Math.min(Math.max(seconds + 1, 5), 15) * 1000;
+    return Math.min(Math.max(seconds + 2, 5), 45) * 1000;
   }
 
   return null;
@@ -139,6 +141,43 @@ agentRouter.post("/invoke", async (req, res) => {
   } finally {
     isAgentBusy = false;
     console.log("[AI] Agent lock released");
+  }
+});
+
+agentRouter.post("/plan", async (req, res) => {
+  const { message, projectId } = req.body;
+
+  if (!message || !projectId) {
+    return res.status(400).json({ error: "Message and projectId are required" });
+  }
+
+  try {
+    const list = await axios.get(
+      `http://sandbox-service-${projectId}:3000/list-files`,
+      { timeout: 10000 }
+    );
+    const plan = await makePlan(message, list.data.files);
+    return res.json({ plan });
+  } catch (error) {
+    console.error("[Plan] failed:", error.message);
+    return res.status(500).json({ error: "Planning failed", details: error.message });
+  }
+});
+agentRouter.post("/pipeline", async (req, res) => {
+  const startedAt = Date.now();
+  const { message, projectId } = req.body;
+
+  if (!message || !projectId) {
+    return res.status(400).json({ error: "Message and projectId are required" });
+  }
+
+  try {
+    const result = await runPipeline(message, projectId);
+    console.log(`[Pipeline] completed in ${Date.now() - startedAt}ms`);
+    return res.json(result);
+  } catch (error) {
+        console.error(`[Pipeline] failed after ${Date.now() - startedAt}ms:`, error.stack);
+    return res.status(500).json({ error: "Pipeline failed", details: error.message });
   }
 });
 

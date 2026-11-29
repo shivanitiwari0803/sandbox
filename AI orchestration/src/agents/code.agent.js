@@ -3,28 +3,50 @@ import "dotenv/config";
 import { ChatGroq } from "@langchain/groq";
 import { updateFiles } from "./tools.js";
 
-import { createAgent } from "langchain";
+import { createAgent, modelFallbackMiddleware } from "langchain";
+
+const logTokens = {
+  handleLLMEnd(output) {
+    const msg = output.generations?.[0]?.[0]?.message;
+    console.log(
+      "[AI] LLM call:",
+      msg?.response_metadata?.model,
+      JSON.stringify(msg?.usage_metadata),
+      "finish_reason:",
+      msg?.response_metadata?.finish_reason
+    );
+  },
+};
 
 const model = new ChatGroq({
+  apiKey: process.env.GROQ_API_KEY,
+  model: "llama-3.3-70b-versatile",
+  temperature: 0,
+  maxTokens: 6000,
+  maxRetries: 0,
+  callbacks: [logTokens],
+});
+
+// Fallback 1 (free)
+const fallback20b = new ChatGroq({
   apiKey: process.env.GROQ_API_KEY,
   model: "openai/gpt-oss-20b",
   temperature: 0,
   maxTokens: 4096,
-  maxRetries: 5,
+  maxRetries: 0,
   modelKwargs: { reasoning_effort: "low" },
-  callbacks: [
-    {
-      handleLLMEnd(output) {
-        const msg = output.generations?.[0]?.[0]?.message;
-        console.log(
-          "[AI] LLM call tokens:",
-          JSON.stringify(msg?.usage_metadata),
-          "finish_reason:",
-          msg?.response_metadata?.finish_reason
-        );
-      },
-    },
-  ],
+  callbacks: [logTokens],
+});
+
+// Fallback 2 (free)
+const fallback120b = new ChatGroq({
+  apiKey: process.env.GROQ_API_KEY,
+  model: "openai/gpt-oss-120b",
+  temperature: 0,
+  maxTokens: 4096,
+  maxRetries: 0,
+  modelKwargs: { reasoning_effort: "low" },
+  callbacks: [logTokens],
 });
 
 const systemPrompt = `You are a senior frontend engineer working inside a sandboxed React (Vite) project.
@@ -48,6 +70,7 @@ const agent = createAgent({
   model,
   tools: [updateFiles],
   systemPrompt,
+    middleware: [modelFallbackMiddleware(fallback20b, fallback120b)],
 }).withConfig({
   recursionLimit: 12,
 });
