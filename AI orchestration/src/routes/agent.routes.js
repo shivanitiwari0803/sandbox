@@ -171,13 +171,40 @@ agentRouter.post("/pipeline", async (req, res) => {
     return res.status(400).json({ error: "Message and projectId are required" });
   }
 
+  // SSE headers go out only after validation
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-cache, no-transform",
+    Connection: "keep-alive",
+    "X-Accel-Buffering": "no", // tells NGINX not to buffer the stream
+  });
+
+  let closed = false;
+  res.on("close", () => {
+    closed = true;
+  });
+
+  const send = (event, data) => {
+    if (closed) return;
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+
+  // keeps the connection alive through proxies while the LLM is thinking
+  const heartbeat = setInterval(() => {
+    if (!closed) res.write(": ping\n\n");
+  }, 15000);
+
   try {
-    const result = await runPipeline(message, projectId);
+    send("start", { message });
+    const result = await runPipeline(message, projectId, send);
+    send("done", result);
     console.log(`[Pipeline] completed in ${Date.now() - startedAt}ms`);
-    return res.json(result);
   } catch (error) {
-        console.error(`[Pipeline] failed after ${Date.now() - startedAt}ms:`, error.stack);
-    return res.status(500).json({ error: "Pipeline failed", details: error.message });
+    console.error(`[Pipeline] failed after ${Date.now() - startedAt}ms:`, error.stack);
+    send("error", { error: "Pipeline failed", details: error.message });
+  } finally {
+    clearInterval(heartbeat);
+    res.end();
   }
 });
 

@@ -40,8 +40,9 @@ const summarize = (code) => {
 };
 
 function handoffNote(state) {
+  const plan = state.plan || [];
   const done = state.done.map((d) => `- ${d.path}: ${d.summary}`).join("\n") || "- nothing yet";
-  const todo = state.plan.slice(state.next).map((f) => `- ${f.path}: ${f.purpose}`).join("\n");
+  const todo = plan.slice(state.next).map((f) => `- ${f.path}: ${f.purpose}`).join("\n");
   return `Request: ${state.request}\n\nDONE so far:\n${done}\n\nREMAINING:\n${todo}`;
 }
 
@@ -57,13 +58,16 @@ async function withHandoff(state, label, fn) {
       console.warn(`[Pipeline] ${agent.name} (${agent.modelId}) stopped at "${label}": ${(e.message || "").slice(0, 100)}`);
       if (state.agentIndex < AGENTS.length - 1) {
         state.agentIndex++;
-        console.log(`[Pipeline] handoff -> ${AGENTS[state.agentIndex].name} (${AGENTS[state.agentIndex].modelId})`);
+        const next = AGENTS[state.agentIndex];
+        console.log(`[Pipeline] handoff -> ${next.name} (${next.modelId})`);
+        state.emit("handoff", { to: next.name, model: next.modelId });
         continue;
       }
       if (waits >= 2) throw e;
       waits++;
       const ms = retryDelayMs(e);
       console.log(`[Pipeline] all agents busy, waiting ${ms}ms`);
+      state.emit("waiting", { ms });
       await sleep(ms);
       state.agentIndex = 0;
     }
@@ -97,16 +101,18 @@ async function writeFile(projectId, path, content) {
   );
 }
 
-export async function runPipeline(request, projectId) {
+export async function runPipeline(request, projectId, emit = () => {}) {
   const base = `http://sandbox-service-${projectId}:3000`;
   const list = await axios.get(`${base}/list-files`, { timeout: 10000 });
 
-  const state = { request, plan: null, done: [], next: 0, agentIndex: 0 };
+  const state = { request, plan: null, done: [], next: 0, agentIndex: 0, emit };
   state.plan = await makePlan(state, list.data.files);
   console.log("[Pipeline] plan:", state.plan.map((f) => f.path).join(", "));
+  emit("plan", { files: state.plan.map((f) => f.path) });
 
   while (state.next < state.plan.length) {
     const step = state.plan[state.next];
+    emit("step", { path: step.path, index: state.next + 1, total: state.plan.length });
 
     const code = await withHandoff(state, step.path, async (agent) => {
       const res = await agent.llm.invoke([
@@ -119,6 +125,9 @@ export async function runPipeline(request, projectId) {
           `${handoffNote(state)}\n\nWrite this file now: ${step.path}\nPurpose: ${step.purpose}\n` +
             (step.path === "src/App.jsx"
               ? "It must import and render the components listed under DONE, using their exact export names.\n"
+              : "") +
+            (step.path.endsWith(".css")
+              ? "Write CSS for EVERY class listed under DONE after 'classes:'. Use CSS grid for game boards (for example grid-template-columns: repeat(3, 80px) for a 3x3 board), a centered container with max-width 900px, readable font sizes, CSS color variables, rounded corners and hover effects. Do not keep Vite template styles.\n"
               : ""),
         ],
       ]);
@@ -132,6 +141,7 @@ export async function runPipeline(request, projectId) {
     state.done.push({ path: step.path, summary: summarize(code) });
     state.next++; // the next agent (or the same one) continues from the NEXT step
     console.log(`[Pipeline] wrote ${step.path} (${state.next}/${state.plan.length})`);
+    emit("file", { path: step.path, done: state.next, total: state.plan.length });
   }
 
   return {
