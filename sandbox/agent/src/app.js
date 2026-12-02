@@ -2,13 +2,26 @@ import express from "express";
 import morgan from "morgan";
 import fs from "fs";
 import path from "path";
+import { server } from "socket.io";
+import http from "http";
+import { Server } from "http";
+import pty from "node-pty";
+import os from "os"
 
 const WORKING_DIR = "/workspace";
 const app = express();
+const httpServer = http.createServer(app);
 
 app.use(morgan("dev"));
-app.use(express.json())
-app.use(express.urlencoded({extended:true}))
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+
+const io = new Server(httpServer, {
+  cors: {
+    origin: "*",
+    methods: ["GET", "POST", "PATCH"],
+  },
+});
 
 app.get("/", (req, res) => {
   res.status(200).json({
@@ -17,21 +30,49 @@ app.get("/", (req, res) => {
   });
 });
 
+const shell = process.platform === 'win32' ? 'powershell.exe' : 'bash';
+
+const ptyProcess = pty.spawn(shell, [], {
+  name: 'xterm-color',
+  cols: 80,
+  rows: 30,
+  cwd: "/workspace",
+  env: process.env
+});
+
+ptyProcess.onData((data) => {
+  io.emit("terminal-output",data);
+});
+
+ptyProcess.onExit(({exitCode, signal})=>{
+  console.log(`PTY process exited with code: ${exitCode}, signal:${signal}`)
+})
+
+io.on("connection", (socket) => {
+  console.log("Client Connected:" + socket.id);
+
+  socket.on("terminal-input",(data) =>{
+    ptyProcess.write(data)
+  })
+
+  socket.on("disconnected", (socket) => {
+    console.log("disconnected: " + socket.id);
+  });
+});
+
 /**
  * @route GET /list-files
  * @description Lists all the files in the working directory and its subdirectories. Returns a JSON object with the file paths relative to the working directory.
  */
 app.get("/list-files", async (req, res) => {
-
   const listFiles = async (dir, baseDir) => {
     const files = [];
 
     const entries = await fs.promises.readdir(dir, {
-      withFileTypes: true
+      withFileTypes: true,
     });
 
     for (const entry of entries) {
-
       const fullPath = path.join(dir, entry.name);
       const relativePath = path.relative(baseDir, fullPath);
 
@@ -43,15 +84,9 @@ app.get("/list-files", async (req, res) => {
       }
 
       if (entry.isDirectory()) {
-
-        files.push(
-          ...await listFiles(fullPath, baseDir)
-        );
-
+        files.push(...(await listFiles(fullPath, baseDir)));
       } else {
-
         files.push(relativePath);
-
       }
     }
 
@@ -63,17 +98,15 @@ app.get("/list-files", async (req, res) => {
 
     res.status(200).json({
       message: "Files listed successfully",
-      files
+      files,
     });
-
   } catch (err) {
     res.status(500).json({
       message: `Error listing files: ${err.message}`,
-      status: "error"
+      status: "error",
     });
   }
 });
-
 
 /**
  * @route GET /read-files
@@ -92,16 +125,17 @@ app.get("/read-files", async (req, res) => {
 
   const results = await Promise.all(
     fileList.map(async (file) => {
-      const filePath = path.join(WORKING_DIR,file)
+      const filePath = path.join(WORKING_DIR, file);
       try {
         const content = await fs.promises.readFile(filePath, "utf-8");
 
         return {
-          [filePath.replace(WORKING_DIR ,"")]: content,
+          [filePath.replace(WORKING_DIR, "")]: content,
         };
       } catch (err) {
         return {
-          [filePath.replace(WORKING_DIR ,"")]: `Error reading file: ${err.message}`,
+          [filePath.replace(WORKING_DIR, "")]:
+            `Error reading file: ${err.message}`,
         };
       }
     }),
@@ -169,12 +203,10 @@ app.patch("/update-files", async (req, res) => {
           error: err.message,
         };
       }
-    })
+    }),
   );
 
-  const failed = results.some(
-    (result) => result.status === "failed"
-  );
+  const failed = results.some((result) => result.status === "failed");
 
   res.status(failed ? 207 : 200).json({
     results,
@@ -183,42 +215,46 @@ app.patch("/update-files", async (req, res) => {
 
 /**
  * @route POST /create-files
- * @description Create a new file withe the content specified in the request body. The request body should contain a property 'files' with a JSON array of objects, each objects should have a 'file' 
+ * @description Create a new file withe the content specified in the request body. The request body should contain a property 'files' with a JSON array of objects, each objects should have a 'file'
  */
 
-app.post("/create-files", async(req,res)=>{
-    const files = req.body.files
+app.post("/create-files", async (req, res) => {
+  const files = req.body.files;
 
-    if(!files || !Array.isArray(files)){
-        return res.status(400).json({
-            message: "Invalid request body. Expected a JSON object with a 'files' property containing an array",
-            status: 'error'
-        })
-    }
+  if (!files || !Array.isArray(files)) {
+    return res.status(400).json({
+      message:
+        "Invalid request body. Expected a JSON object with a 'files' property containing an array",
+      status: "error",
+    });
+  }
 
-    const results = await Promise.all(files.map(async (fileObj) =>{
-        const {file,content} = fileObj;
-        const filePath = path.join(WORKING_DIR,file)
-        const directoryPath = path.dirname(filePath);
-        try{
-            await fs.promises.mkdir(directoryPath, {
-          recursive: true
+  const results = await Promise.all(
+    files.map(async (fileObj) => {
+      const { file, content } = fileObj;
+      const filePath = path.join(WORKING_DIR, file);
+      const directoryPath = path.dirname(filePath);
+      try {
+        await fs.promises.mkdir(directoryPath, {
+          recursive: true,
         });
-            await fs.promises.writeFile(filePath,content,"utf-8")
-            return {
-                [filePath.replace(WORKING_DIR ,"")]: 'file created successfully'
-            }
-        } catch (err){
-            return {
-                [filePath.replace(WORKING_DIR ,"")] : `Error creating file: ${err.message}`
-            }
-        }
-    }))
+        await fs.promises.writeFile(filePath, content, "utf-8");
+        return {
+          [filePath.replace(WORKING_DIR, "")]: "file created successfully",
+        };
+      } catch (err) {
+        return {
+          [filePath.replace(WORKING_DIR, "")]:
+            `Error creating file: ${err.message}`,
+        };
+      }
+    }),
+  );
 
-    res.status(200).json({
-        message:"file created successfully",
-        results
-    })
-})
+  res.status(200).json({
+    message: "file created successfully",
+    results,
+  });
+});
 
-export default app;
+export default httpServer;
