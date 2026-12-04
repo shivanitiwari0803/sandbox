@@ -1,6 +1,6 @@
-import app from "./src/app.js";
 
+import httpServer from "./src/app.js";
 
-app.listen(3000,()=>{
-    console.log("Agent server is listening to port no: 3000")
-})
+httpServer.listen(3000, "0.0.0.0", () => {
+  console.log("Agent server is listening on port 3000");
+});

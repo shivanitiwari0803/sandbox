@@ -1,8 +1,12 @@
+
 import express from "express";
 import morgan from "morgan";
+import http from "http";
 import { createProxyMiddleware } from "http-proxy-middleware";
 
 const app = express();
+const server = http.createServer(app);
+
 app.use(morgan("combined"));
 
 app.get("/api/status/health", (req, res) => {
@@ -10,9 +14,7 @@ app.get("/api/status/health", (req, res) => {
 });
 
 app.get("/api/status/ready", (req, res) => {
-  res.status(200).json({
-    status: "ready",
-  });
+  res.status(200).json({ status: "ready" });
 });
 
 const proxies = {};
@@ -25,34 +27,71 @@ function getProxy(sandboxId) {
     proxies[sandboxId] = createProxyMiddleware({
       target,
       changeOrigin: true,
-      ws: true,
+      ws: false,
     });
   }
+
   return proxies[sandboxId];
 }
 
 function getAgentProxy(sandboxId) {
   const target = `http://sandbox-service-${sandboxId}:3000`;
+
   if (!agentProxies[sandboxId]) {
     agentProxies[sandboxId] = createProxyMiddleware({
       target,
       changeOrigin: true,
-      ws: true,
+      ws: false,
     });
   }
+
   return agentProxies[sandboxId];
 }
 
+// HTTP proxy routing
 app.use((req, res, next) => {
-  const host = req.headers.host;
+  const host = req.headers.host?.split(":")[0];
 
-  const sandboxId = host.split(".")[0];
+  if (!host) {
+    return res.status(400).send("Missing host");
+  }
 
-  if (host.split(".")[1] === "agent") {
+  const [sandboxId, type] = host.split(".");
+
+  if (!sandboxId || !["agent", "preview"].includes(type)) {
+    return res.status(404).send("Invalid sandbox host");
+  }
+
+  if (type === "agent") {
     return getAgentProxy(sandboxId)(req, res, next);
-  } else if (host.split(".")[1] === "preview") {
-    return getProxy(sandboxId)(req, res, next);
+  }
+
+  return getProxy(sandboxId)(req, res, next);
+});
+
+// WebSocket proxy routing
+server.on("upgrade", (req, socket, head) => {
+  const host = req.headers.host?.split(":")[0];
+
+  if (!host) {
+    socket.destroy();
+    return;
+  }
+
+  const [sandboxId, type] = host.split(".");
+
+  console.log(`WS upgrade request: ${host}, ${sandboxId}, ${type}`);
+
+  if (!sandboxId || !["agent", "preview"].includes(type)) {
+    socket.destroy();
+    return;
+  }
+
+  if (type === "agent") {
+    getAgentProxy(sandboxId).upgrade(req, socket, head);
+  } else {
+    getProxy(sandboxId).upgrade(req, socket, head);
   }
 });
 
-export default app;
+export default server;

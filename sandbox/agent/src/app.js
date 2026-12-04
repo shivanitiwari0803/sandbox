@@ -2,9 +2,8 @@ import express from "express";
 import morgan from "morgan";
 import fs from "fs";
 import path from "path";
-import { server } from "socket.io";
 import http from "http";
-import { Server } from "http";
+import { Server } from "socket.io";
 import pty from "node-pty";
 import os from "os"
 
@@ -12,16 +11,17 @@ const WORKING_DIR = "/workspace";
 const app = express();
 const httpServer = http.createServer(app);
 
-app.use(morgan("dev"));
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
-
 const io = new Server(httpServer, {
   cors: {
     origin: "*",
     methods: ["GET", "POST", "PATCH"],
   },
 });
+
+app.use(morgan("dev"));
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+
 
 app.get("/", (req, res) => {
   res.status(200).json({
@@ -55,7 +55,7 @@ io.on("connection", (socket) => {
     ptyProcess.write(data)
   })
 
-  socket.on("disconnected", (socket) => {
+  socket.on("disconnect", (socket) => {
     console.log("disconnected: " + socket.id);
   });
 });
