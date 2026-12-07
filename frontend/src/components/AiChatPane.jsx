@@ -11,6 +11,7 @@ import {
   Square,
   User,
   AlertCircle,
+  AlertTriangle,
 } from 'lucide-react';
 import { useIdeStore } from '../store/useIdeStore';
 
@@ -101,7 +102,7 @@ export default function AiChatPane() {
             </div>
           </div>
         ) : (
-          aiMessages.map((msg) => {
+          aiMessages.map((msg, msgIndex) => {
             if (msg.role === 'user') {
               return (
                 <div
@@ -115,6 +116,13 @@ export default function AiChatPane() {
                 </div>
               );
             }
+
+            const originalPrompt =
+              msg.startMessage ||
+              [...aiMessages.slice(0, msgIndex)]
+                .reverse()
+                .find((m) => m.role === 'user')?.text ||
+              '';
 
             const allFiles = Array.from(
               new Set([
@@ -136,7 +144,9 @@ export default function AiChatPane() {
                       {msg.status === 'streaming'
                         ? 'Generating changes...'
                         : msg.status === 'done'
-                        ? 'Changes applied to sandbox'
+                        ? msg.importWarnings?.length > 0
+                          ? 'Missing import detected'
+                          : 'Changes applied to sandbox'
                         : msg.status === 'stopped'
                         ? 'Pipeline stopped'
                         : 'Pipeline failed'}
@@ -209,7 +219,8 @@ export default function AiChatPane() {
                                 onClick={() =>
                                   applyAiFileChange(
                                     filePath,
-                                    suggested ? suggested.content : null
+                                    suggested ? suggested.content : null,
+                                    { messageId: msg.id }
                                   )
                                 }
                                 className="px-2 py-0.5 rounded bg-[#0e639c] hover:bg-[#1177bb] text-white text-[10px] font-medium shrink-0 cursor-pointer"
@@ -221,6 +232,57 @@ export default function AiChatPane() {
                         );
                       })}
                     </div>
+                  </div>
+                )}
+
+                {msg.importWarnings?.length > 0 && (
+                  <div className="space-y-2">
+                    {msg.importWarnings.map((warning) => {
+                      const errorText = warning.messages.join('\n');
+                      const fixPrompt = originalPrompt
+                        ? `${originalPrompt}\n\n${errorText}\nPlease include the missing files or remove the import.`
+                        : `${errorText}\nPlease include the missing files or remove the import.`;
+
+                      return (
+                        <div
+                          key={warning.file}
+                          className="flex flex-col gap-2 text-[11px] text-amber-200 bg-amber-950/40 border border-amber-700/60 rounded p-2"
+                        >
+                          <div className="flex items-start gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                            <div className="space-y-0.5 min-w-0">
+                              {warning.messages.map((line) => (
+                                <div key={line} className="break-words">
+                                  {line}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isAiStreaming}
+                              onClick={() => sendAiPrompt(fixPrompt)}
+                              className="px-2 py-1 rounded bg-[#0e639c] hover:bg-[#1177bb] disabled:opacity-40 text-white text-[10px] font-medium cursor-pointer"
+                            >
+                              Ask AI to fix
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                applyAiFileChange(warning.file, warning.content, {
+                                  messageId: msg.id,
+                                  force: true,
+                                })
+                              }
+                              className="px-2 py-1 rounded bg-[#333333] hover:bg-[#444444] text-[#e4e4e4] text-[10px] font-medium cursor-pointer"
+                            >
+                              Apply anyway
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
 

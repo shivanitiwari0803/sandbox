@@ -11,6 +11,76 @@ let readinessAbortController = null;
 
 const READINESS_TIMEOUT_MS = 40000;
 
+const JS_TS_FILE_RE = /\.(js|jsx|ts|tsx)$/i;
+const IMPORT_FROM_RE = /\bimport\b(?:[^;'"]*?\bfrom\s*)?['"](\.\.?\/[^'"\r\n]+)['"]/g;
+const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*['"](\.\.?\/[^'"\r\n]+)['"]\s*\)/g;
+const RESOLVE_EXTENSIONS = [
+  '',
+  '.js',
+  '.jsx',
+  '.ts',
+  '.tsx',
+  '.css',
+  '.json',
+  '/index.js',
+  '/index.jsx',
+  '/index.ts',
+  '/index.tsx',
+];
+
+function extractRelativeImports(content) {
+  if (typeof content !== 'string' || !content) return [];
+  const specs = new Set();
+  for (const regex of [IMPORT_FROM_RE, DYNAMIC_IMPORT_RE]) {
+    regex.lastIndex = 0;
+    let match;
+    while ((match = regex.exec(content)) !== null) {
+      specs.add(match[1]);
+    }
+  }
+  return Array.from(specs);
+}
+
+function resolveImportBase(fromFile, specifier) {
+  const cleanSpec = specifier.split(/[?#]/)[0];
+  const baseParts = normalizeRelPath(fromFile).split('/');
+  baseParts.pop();
+
+  for (const seg of cleanSpec.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      if (baseParts.length === 0) return null;
+      baseParts.pop();
+    } else {
+      baseParts.push(seg);
+    }
+  }
+  return baseParts.join('/');
+}
+
+function canResolveRelativeImport(fromFile, specifier, knownFiles) {
+  const basePath = resolveImportBase(fromFile, specifier);
+  if (basePath === null) return false;
+
+  for (const ext of RESOLVE_EXTENSIONS) {
+    if (!basePath && !ext.startsWith('/')) continue;
+    const candidate = normalizeRelPath(`${basePath}${ext}`);
+    if (candidate && knownFiles.has(candidate)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function findUnresolvedRelativeImports(filePath, content, knownFiles) {
+  const cleanPath = normalizeRelPath(filePath);
+  if (!JS_TS_FILE_RE.test(cleanPath)) return [];
+
+  return extractRelativeImports(content).filter(
+    (spec) => !canResolveRelativeImport(cleanPath, spec, knownFiles)
+  );
+}
+
 function clearBootTimer() {
   if (readinessAbortController) {
     readinessAbortController.abort();
@@ -545,13 +615,102 @@ export const useIdeStore = create((set, get) => ({
       },
     })),
 
-  applyAiFileChange: async (rawPath, overrideContent = null) => {
-    const { sandboxId, openTabs } = get();
+  applyAiFileChange: async (
+    rawPath,
+    overrideContent = null,
+    { messageId = null, force = false } = {}
+  ) => {
+    const { sandboxId, openTabs, aiMessages, files: cachedFiles } = get();
     const path = normalizeRelPath(rawPath);
     if (!sandboxId || !path) return;
 
+    const targetMessage =
+      (messageId && aiMessages.find((m) => m.id === messageId)) ||
+      [...aiMessages]
+        .reverse()
+        .find(
+          (m) =>
+            m.role === 'assistant' &&
+            (m.planFiles?.includes(path) ||
+              m.completedFiles?.includes(path) ||
+              m.writtenFiles?.includes(path) ||
+              m.suggestedChanges?.some((c) => c.file === path))
+        ) ||
+      null;
+
     const tab = openTabs.find((t) => t.path === path);
     if (overrideContent !== null) {
+      if (!force) {
+        let currentTree;
+        try {
+          currentTree = await listFiles(sandboxId);
+          set({ files: currentTree });
+        } catch {
+          currentTree = cachedFiles;
+        }
+
+        const aiResponseFiles = targetMessage
+          ? [
+              ...(targetMessage.planFiles || []),
+              ...(targetMessage.completedFiles || []),
+              ...(targetMessage.writtenFiles || []),
+              ...(targetMessage.suggestedChanges || []).map((c) => c.file),
+            ]
+          : [];
+
+        const knownFiles = new Set(
+          [...currentTree, ...aiResponseFiles, path].map(normalizeRelPath).filter(Boolean)
+        );
+
+        const unresolved = findUnresolvedRelativeImports(path, overrideContent, knownFiles);
+        if (unresolved.length > 0) {
+          const warningMessages = unresolved.map(
+            (imp) => `${path} imports ${imp}, which does not exist`
+          );
+
+          if (targetMessage) {
+            set((state) => ({
+              aiMessages: state.aiMessages.map((m) =>
+                m.id === targetMessage.id
+                  ? {
+                      ...m,
+                      importWarnings: [
+                        ...(m.importWarnings || []).filter((w) => w.file !== path),
+                        {
+                          file: path,
+                          content: overrideContent,
+                          unresolvedImports: unresolved,
+                          messages: warningMessages,
+                        },
+                      ],
+                    }
+                  : m
+              ),
+            }));
+          } else {
+            useToastStore.getState().addToast({
+              type: 'warning',
+              title: 'Unresolved relative import',
+              message: warningMessages[0],
+            });
+          }
+          return;
+        }
+      }
+
+      if (targetMessage?.importWarnings?.some((w) => w.file === path)) {
+        set((state) => ({
+          aiMessages: state.aiMessages.map((m) =>
+            m.id === targetMessage.id
+              ? {
+                  ...m,
+                  importWarnings: m.importWarnings.filter((w) => w.file !== path),
+                }
+              : m
+          ),
+        }));
+      }
+
       try {
         await updateFiles(sandboxId, [{ file: path, content: overrideContent }]);
         await get().refreshFiles({ silent: true });
