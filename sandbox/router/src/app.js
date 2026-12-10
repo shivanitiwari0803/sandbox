@@ -3,6 +3,7 @@ import express from "express";
 import morgan from "morgan";
 import http from "http";
 import { createProxyMiddleware } from "http-proxy-middleware";
+import { refreshTTL } from "./config/redis.js";
 
 const app = express();
 const server = http.createServer(app);
@@ -49,7 +50,7 @@ function getAgentProxy(sandboxId) {
 }
 
 // HTTP proxy routing
-app.use((req, res, next) => {
+app.use(async (req, res, next) => {
   const host = req.headers.host?.split(":")[0];
 
   if (!host) {
@@ -61,6 +62,8 @@ app.use((req, res, next) => {
   if (!sandboxId || !["agent", "preview"].includes(type)) {
     return res.status(404).send("Invalid sandbox host");
   }
+
+  await refreshTTL(sandboxId)
 
   if (type === "agent") {
     return getAgentProxy(sandboxId)(req, res, next);
