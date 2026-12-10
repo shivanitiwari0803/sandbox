@@ -1,27 +1,56 @@
-import Redis from "ioredis"
+import Redis from "ioredis";
 import { deletePod } from "../src/kubernetes/pod.js";
 import { deleteService } from "../src/kubernetes/service.js";
 
 const redis = new Redis(process.env.REDIS_URL);
-const subscriber = new Redis(process.env.REDIS_URL)
+const subscriber = new Redis(process.env.REDIS_URL);
 
-export async function createSandboxKey(sandboxId){
-    await redis.set(`sandbox:${sandboxId}`, JSON.stringify({
-        status: 'active'
-    }), "EX",120)
+export async function createSandboxKey(sandboxId) {
+    await redis.set(
+        `sandbox:${sandboxId}`,
+        JSON.stringify({ status: "active" }),
+        "EX",
+        120
+    );
+
+    console.log(`Sandbox key created: ${sandboxId}`);
 }
 
-subscriber.config("SET", 'notify-keyspace-events',"Ex")
+// Configure Redis expiration notifications
+async function initializeSubscriber() {
+    try {
+        await redis.config("SET", "notify-keyspace-events", "Ex");
 
-subscriber.subscribe('__keyevents@0__:expired')
+        await subscriber.subscribe("__keyevent@0__:expired");
 
-subscriber.on('message',async(channel,key)=>{
-    console.log(`key expired : ${key}`)
+        console.log("Redis expiration subscriber connected");
+    } catch (error) {
+        console.error("Redis subscriber initialization failed:", error);
+    }
+}
 
-    const sandboxId= key.split(":")[1]
+initializeSubscriber();
 
-    await deletePod(sandboxId)
-    await deleteService(sandboxId)
-})
+subscriber.on("message", async (channel, key) => {
+    if (!key.startsWith("sandbox:")) return;
 
-export default { redis, subscriber }
+    const sandboxId = key.split(":")[1];
+
+    console.log(`Expired sandbox detected: ${sandboxId}`);
+
+    try {
+        await deletePod(sandboxId);
+        console.log(`Pod deleted: ${sandboxId}`);
+    } catch (error) {
+        console.error(`Pod deletion failed: ${sandboxId}`, error.message);
+    }
+
+    try {
+        await deleteService(sandboxId);
+        console.log(`Service deleted: ${sandboxId}`);
+    } catch (error) {
+        console.error(`Service deletion failed: ${sandboxId}`, error.message);
+    }
+});
+
+export default { redis, subscriber };
