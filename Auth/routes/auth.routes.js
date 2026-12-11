@@ -2,6 +2,7 @@ import { Router } from "express";
 import passport from "passport";
 import User from "../models/user.model.js";
 import jwt from "jsonwebtoken";
+import { sendAuthNotification } from "../config/mq.js";
 
 const router = Router();
 
@@ -25,6 +26,13 @@ router.get(
       const { id, displayName, emails, photos } = req.user;
       let user = await User.findOne({ googleId: id });
 
+      await sendAuthNotification({
+        userId : user._id,
+        action: 'google_login',
+        timestamp: new Date(),
+        email: emails[0].value
+      })
+
       if (!user) {
         user = new User({
           googleId: id,
@@ -42,7 +50,7 @@ router.get(
       res.redirect(process.env.CLIENT_URL || "http://localhost:5173");
     } catch (err) {
       console.error("Error during Google Authentication", err);
-      res.redirect(process.env.CLIENT_URL || "http://localhost:5173");
+      res.redirect("/");
     }
   },
 );

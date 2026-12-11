@@ -21,6 +21,14 @@ build:
         infer:
           - "src/**"
 
+    - image: notification
+      context: notification
+      docker:
+        dockerfile: dockerfile
+      sync:
+        infer:
+          - "src/**"
+
     - image: agent
       context: sandbox/agent
       docker:
@@ -53,3 +61,5 @@ manifests:
     - k8s/router-deployment.yml
     - k8s/router-service.yml
     - k8s/rbac.yml
+    - k8s/notification-deployment.yml
+    - k8s/notification-service.yml
