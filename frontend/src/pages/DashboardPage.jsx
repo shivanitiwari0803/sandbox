@@ -7,9 +7,11 @@ import {
   Copy,
   ExternalLink,
   FolderGit2,
+  FolderKanban,
   Loader2,
   Pencil,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   Terminal,
@@ -36,30 +38,43 @@ function formatTimestamp(iso) {
 export default function DashboardPage() {
   const navigate = useNavigate();
   const sandboxes = useSandboxStore((s) => s.sandboxes);
-  const isCreating = useSandboxStore((s) => s.isCreating);
-  const createStatusMessage = useSandboxStore((s) => s.createStatusMessage);
-  const createError = useSandboxStore((s) => s.createError);
-  const pendingSandboxId = useSandboxStore((s) => s.pendingSandboxId);
-  const createNewSandbox = useSandboxStore((s) => s.createNewSandbox);
-  const retryPendingReadiness = useSandboxStore((s) => s.retryPendingReadiness);
-  const cancelCreate = useSandboxStore((s) => s.cancelCreate);
   const registerExistingSandbox = useSandboxStore((s) => s.registerExistingSandbox);
   const deleteSandboxFromList = useSandboxStore((s) => s.deleteSandboxFromList);
   const renameSandbox = useSandboxStore((s) => s.renameSandbox);
+
+  const projects = useSandboxStore((s) => s.projects);
+  const projectsLoading = useSandboxStore((s) => s.projectsLoading);
+  const projectsError = useSandboxStore((s) => s.projectsError);
+  const isCreatingProject = useSandboxStore((s) => s.isCreatingProject);
+  const createProjectError = useSandboxStore((s) => s.createProjectError);
+  const startingProjectId = useSandboxStore((s) => s.startingProjectId);
+  const startProjectError = useSandboxStore((s) => s.startProjectError);
+  const fetchProjects = useSandboxStore((s) => s.fetchProjects);
+  const createNewProject = useSandboxStore((s) => s.createNewProject);
+  const openProjectSandbox = useSandboxStore((s) => s.openProjectSandbox);
+
   const addToast = useToastStore((s) => s.addToast);
 
   useEffect(() => {
-    return () => {
-      cancelCreate();
-    };
-  }, [cancelCreate]);
+    fetchProjects();
+  }, [fetchProjects]);
 
-  const [newName, setNewName] = useState('');
+  const [projectTitle, setProjectTitle] = useState('');
   const [openIdInput, setOpenIdInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [editingId, setEditingId] = useState(null);
   const [editingName, setEditingName] = useState('');
   const [copiedId, setCopiedId] = useState(null);
+
+  const filteredProjects = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return projects;
+    return projects.filter(
+      (p) =>
+        (p._id && p._id.toLowerCase().includes(q)) ||
+        (p.title && p.title.toLowerCase().includes(q))
+    );
+  }, [projects, searchQuery]);
 
   const filteredSandboxes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -71,13 +86,30 @@ export default function DashboardPage() {
     );
   }, [sandboxes, searchQuery]);
 
-  const handleCreateSandbox = async (e) => {
+  const handleCreateProject = async (e) => {
     e?.preventDefault();
-    if (isCreating) return;
+    if (isCreatingProject) return;
     try {
-      const { sandboxId } = await createNewSandbox(newName);
-      setNewName('');
-      navigate(`/sandbox/${encodeURIComponent(sandboxId)}`);
+      await createNewProject(projectTitle);
+      setProjectTitle('');
+    } catch {
+      // Error state and toast already handled in store
+    }
+  };
+
+  const handleOpenProject = async (project) => {
+    if (startingProjectId) return;
+    try {
+      const res = await openProjectSandbox(project);
+      if (res?.sandboxId) {
+        navigate(`/sandbox/${encodeURIComponent(res.sandboxId)}`, {
+          state: {
+            previewUrl: res.previewUrl,
+            projectTitle: project.title,
+            projectId: project._id,
+          },
+        });
+      }
     } catch {
       // Error state and toast already handled in store
     }
@@ -131,19 +163,19 @@ export default function DashboardPage() {
 
         <button
           type="button"
-          onClick={handleCreateSandbox}
-          disabled={isCreating}
+          onClick={handleCreateProject}
+          disabled={isCreatingProject}
           className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-md bg-[#0e639c] hover:bg-[#1177bb] disabled:opacity-60 text-white text-xs font-medium transition-colors shadow cursor-pointer"
         >
-          {isCreating ? (
+          {isCreatingProject ? (
             <>
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              Starting Pod...
+              Creating...
             </>
           ) : (
             <>
               <Plus className="w-3.5 h-3.5" />
-              New Sandbox
+              New project
             </>
           )}
         </button>
@@ -153,47 +185,54 @@ export default function DashboardPage() {
       <main className="flex-1 max-w-5xl w-full mx-auto px-6 py-8 space-y-6">
         {/* Create & Quick Open Row */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* Create New Sandbox Card */}
+          {/* New Project Card */}
           <form
-            onSubmit={handleCreateSandbox}
+            onSubmit={handleCreateProject}
             className="rounded-lg bg-[#252526] border border-[#333333] p-5 flex flex-col justify-between gap-4"
           >
             <div>
               <div className="flex items-center gap-2 text-sm font-semibold text-white">
                 <Terminal className="w-4 h-4 text-[#4fc1ff]" />
-                Spin up a new cloud environment
+                New project
               </div>
               <p className="text-xs text-[#9d9d9d] mt-1">
-                Provisions an isolated Kubernetes pod with live preview, terminal socket, and AI agent.
+                Create a workspace project and launch an isolated sandbox environment when you open it.
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="Optional workspace name (e.g. cricket-store)"
-                disabled={isCreating}
-                className="flex-1 px-3 py-2 rounded bg-[#1e1e1e] border border-[#3c3c3c] focus:border-[#007acc] focus:outline-none text-xs text-white placeholder-[#777777]"
-              />
-              <button
-                type="submit"
-                disabled={isCreating}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-[#0e639c] hover:bg-[#1177bb] disabled:opacity-60 text-white text-xs font-medium shrink-0 cursor-pointer"
-              >
-                {isCreating ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    Creating
-                  </>
-                ) : (
-                  <>
-                    <Plus className="w-3.5 h-3.5" />
-                    Create
-                  </>
-                )}
-              </button>
+            <div className="space-y-2">
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={projectTitle}
+                  onChange={(e) => setProjectTitle(e.target.value)}
+                  placeholder="Project title (leave empty for untitled Project)"
+                  disabled={isCreatingProject}
+                  className="flex-1 px-3 py-2 rounded bg-[#1e1e1e] border border-[#3c3c3c] focus:border-[#007acc] focus:outline-none text-xs text-white placeholder-[#777777]"
+                />
+                <button
+                  type="submit"
+                  disabled={isCreatingProject}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-[#0e639c] hover:bg-[#1177bb] disabled:opacity-60 text-white text-xs font-medium shrink-0 cursor-pointer"
+                >
+                  {isCreatingProject ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      Creating...
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="w-3.5 h-3.5" />
+                      Create
+                    </>
+                  )}
+                </button>
+              </div>
+              {createProjectError && (
+                <p className="text-[11px] text-red-400 break-words">
+                  {createProjectError}
+                </p>
+              )}
             </div>
           </form>
 
@@ -232,83 +271,47 @@ export default function DashboardPage() {
           </form>
         </div>
 
-        {/* Creation / Readiness Progress Banner */}
-        {isCreating && (
-          <div className="flex items-center justify-between gap-3 rounded-lg bg-[#0e639c]/20 border border-[#007acc]/50 px-4 py-3 text-xs text-[#e4e4e4]">
-            <div className="flex items-center gap-2.5">
-              <Loader2 className="w-4 h-4 animate-spin text-[#4fc1ff] shrink-0" />
-              <div>
-                <span className="font-semibold text-white">
-                  {createStatusMessage || 'Starting sandbox...'}
-                </span>
-                {pendingSandboxId && (
-                  <span className="ml-2 font-mono text-[11px] text-[#9cdcfe]">
-                    ({pendingSandboxId})
-                  </span>
-                )}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={cancelCreate}
-              className="px-2.5 py-1 rounded bg-[#2d2d30] hover:bg-[#3c3c3c] text-[#cccccc] text-xs cursor-pointer"
-            >
-              Cancel
-            </button>
+        {/* Starting Project Sandbox Banner */}
+        {startingProjectId && (
+          <div className="flex items-center gap-2.5 rounded-lg bg-[#0e639c]/20 border border-[#007acc]/50 px-4 py-3 text-xs text-[#e4e4e4]">
+            <Loader2 className="w-4 h-4 animate-spin text-[#4fc1ff] shrink-0" />
+            <span className="font-semibold text-white">
+              Starting sandbox...
+            </span>
           </div>
         )}
 
-        {/* Creation Error Retry Banner */}
-        {createError && !isCreating && (
+        {/* Start Sandbox Error Banner */}
+        {startProjectError && !startingProjectId && (
           <div className="flex items-center justify-between gap-3 rounded-lg bg-red-950/40 border border-red-800/60 px-4 py-3 text-xs text-red-200">
             <div className="min-w-0">
-              <span className="font-semibold text-red-300">Sandbox launch failed: </span>
-              <span className="break-words">{createError}</span>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              {pendingSandboxId && (
-                <button
-                  type="button"
-                  onClick={() => navigate(`/sandbox/${encodeURIComponent(pendingSandboxId)}`)}
-                  className="px-3 py-1 rounded bg-[#2d2d30] hover:bg-[#3c3c3c] text-white font-medium cursor-pointer"
-                >
-                  Open IDE
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    const res = await (pendingSandboxId
-                      ? retryPendingReadiness()
-                      : createNewSandbox(newName));
-                    if (res?.sandboxId) {
-                      navigate(`/sandbox/${encodeURIComponent(res.sandboxId)}`);
-                    }
-                  } catch {
-                    // Handled in store
-                  }
-                }}
-                disabled={isCreating}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-red-600/80 hover:bg-red-600 text-white font-medium cursor-pointer"
-              >
-                <RotateCcw className="w-3 h-3" />
-                Retry
-              </button>
+              <span className="font-semibold text-red-300">Failed to open project: </span>
+              <span className="break-words">{startProjectError}</span>
             </div>
           </div>
         )}
 
-        {/* Sandboxes List */}
+        {/* Projects List */}
         <section className="space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-semibold text-white">
-                Your Sandboxes ({sandboxes.length})
-              </h2>
-              <p className="text-[11px] text-[#858585]">
-                Workspaces created or opened in this browser
-              </p>
+            <div className="flex items-center gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-white">
+                  Your Projects ({projects.length})
+                </h2>
+                <p className="text-[11px] text-[#858585]">
+                  Open a project to provision and attach a cloud sandbox
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => fetchProjects()}
+                disabled={projectsLoading}
+                title="Refresh projects"
+                className="p-1.5 rounded text-[#858585] hover:text-white hover:bg-[#2a2d2e] disabled:opacity-40 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${projectsLoading ? 'animate-spin' : ''}`} />
+              </button>
             </div>
 
             <div className="relative w-full sm:w-64">
@@ -317,9 +320,103 @@ export default function DashboardPage() {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Filter by name or ID..."
+                placeholder="Filter by title or ID..."
                 className="w-full pl-8 pr-3 py-1.5 rounded bg-[#252526] border border-[#3c3c3c] focus:border-[#007acc] focus:outline-none text-xs text-white placeholder-[#777777]"
               />
+            </div>
+          </div>
+
+          {projectsLoading ? (
+            <div className="rounded-lg bg-[#252526] border border-[#333333] py-10 px-6 flex flex-col items-center justify-center gap-2 text-xs text-[#9d9d9d]">
+              <Loader2 className="w-6 h-6 animate-spin text-[#007acc]" />
+              <span>Loading projects...</span>
+            </div>
+          ) : projectsError ? (
+            <div className="flex items-center justify-between gap-3 rounded-lg bg-red-950/40 border border-red-800/60 px-4 py-3 text-xs text-red-200">
+              <div className="min-w-0">
+                <span className="font-semibold text-red-300">Could not load projects: </span>
+                <span className="break-words">{projectsError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => fetchProjects()}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-red-600/80 hover:bg-red-600 text-white font-medium shrink-0 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Retry
+              </button>
+            </div>
+          ) : filteredProjects.length === 0 ? (
+            <div className="rounded-lg bg-[#252526] border border-[#333333] border-dashed py-10 px-6 text-center">
+              <FolderKanban className="w-9 h-9 text-[#4c4c4c] mx-auto mb-2.5" />
+              <p className="text-sm font-medium text-[#cccccc]">
+                {projects.length === 0
+                  ? 'No projects yet'
+                  : 'No projects match your filter'}
+              </p>
+              <p className="text-xs text-[#858585] mt-1">
+                {projects.length === 0
+                  ? 'Use the "New project" form above to create your first project.'
+                  : 'Try clearing the search input.'}
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-2.5">
+              {filteredProjects.map((project) => {
+                const isOpeningThis = startingProjectId === project._id;
+                const isAnyStarting = Boolean(startingProjectId);
+
+                return (
+                  <div
+                    key={project._id}
+                    className="rounded-lg bg-[#252526] border border-[#333333] hover:border-[#454545] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="text-sm font-medium text-white truncate">
+                        {project.title || 'untitled Project'}
+                      </div>
+                      <div className="text-[11px] font-mono text-[#858585] truncate">
+                        {project._id}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isAnyStarting}
+                        onClick={() => handleOpenProject(project)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#0e639c] hover:bg-[#1177bb] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-medium cursor-pointer"
+                      >
+                        {isOpeningThis ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            Starting sandbox...
+                          </>
+                        ) : (
+                          <>
+                            Open
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Sandboxes List */}
+        <section className="space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-white">
+                Recent Sandboxes ({sandboxes.length})
+              </h2>
+              <p className="text-[11px] text-[#858585]">
+                Workspaces opened in this browser
+              </p>
             </div>
           </div>
 

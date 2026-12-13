@@ -1,6 +1,11 @@
 import { create } from 'zustand';
 import { waitForAgentReady } from '../api/agentApi';
 import { startSandbox } from '../api/platformApi';
+import {
+  createProject,
+  getProjects,
+  startSandbox as startProjectSandboxApi,
+} from '../api/projects';
 import { getPreviewBaseUrl } from '../config/env';
 import {
   loadSavedSandboxes,
@@ -18,6 +23,111 @@ export const useSandboxStore = create((set, get) => ({
   createStatusMessage: '',
   createError: null,
   pendingSandboxId: null,
+
+  projects: [],
+  projectsLoading: false,
+  projectsError: null,
+  isCreatingProject: false,
+  createProjectError: null,
+  startingProjectId: null,
+  startProjectError: null,
+
+  fetchProjects: async () => {
+    set({ projectsLoading: true, projectsError: null });
+    try {
+      const data = await getProjects();
+      const projects = Array.isArray(data?.projects) ? data.projects : [];
+      set({ projects, projectsLoading: false, projectsError: null });
+      return projects;
+    } catch (err) {
+      if (err?.name === 'AbortError') return [];
+      const message = err?.message || 'Failed to load projects';
+      set({ projectsLoading: false, projectsError: message });
+      useToastStore.getState().addToast({
+        type: 'error',
+        title: 'Could not load projects',
+        message,
+      });
+      return [];
+    }
+  },
+
+  createNewProject: async (title) => {
+    if (get().isCreatingProject) return null;
+    set({ isCreatingProject: true, createProjectError: null });
+    const toast = useToastStore.getState();
+
+    try {
+      const data = await createProject(title);
+      const project = data?.project;
+      if (!project?._id) {
+        throw new Error('Server response missing project details');
+      }
+      set((state) => ({
+        projects: [project, ...state.projects.filter((p) => p._id !== project._id)],
+        isCreatingProject: false,
+        createProjectError: null,
+      }));
+      toast.addToast({
+        type: 'success',
+        title: 'Project created',
+        message: project.title || 'untitled Project',
+      });
+      return project;
+    } catch (err) {
+      const message = err?.message || 'Failed to create project';
+      set({ isCreatingProject: false, createProjectError: message });
+      toast.addToast({
+        type: 'error',
+        title: 'Failed to create project',
+        message,
+      });
+      throw err;
+    }
+  },
+
+  openProjectSandbox: async (project) => {
+    const projectId = project?._id;
+    if (!projectId || get().startingProjectId) return null;
+
+    set({ startingProjectId: projectId, startProjectError: null });
+    const toast = useToastStore.getState();
+
+    try {
+      const data = await startProjectSandboxApi(projectId);
+      const sandboxId = data?.sandboxId;
+      if (!sandboxId) {
+        throw new Error('Server response missing sandboxId');
+      }
+      const previewUrl = data?.previewUrl || getPreviewBaseUrl(sandboxId);
+      const now = new Date().toISOString();
+
+      const updated = upsertSavedSandbox({
+        id: sandboxId,
+        name: project.title || `sandbox-${sandboxId.slice(0, 8)}`,
+        previewUrl,
+        createdAt: now,
+        lastOpenedAt: now,
+      });
+
+      set({
+        sandboxes: updated,
+        startingProjectId: null,
+        startProjectError: null,
+      });
+
+      return { sandboxId, previewUrl };
+    } catch (err) {
+      const message = err?.message || 'Failed to start sandbox';
+      set({ startingProjectId: null, startProjectError: message });
+      toast.addToast({
+        type: 'error',
+        title: 'Failed to start sandbox',
+        message,
+      });
+      throw err;
+    }
+  },
 
   reloadFromStorage: () => {
     set({ sandboxes: loadSavedSandboxes() });

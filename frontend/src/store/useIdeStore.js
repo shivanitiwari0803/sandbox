@@ -158,7 +158,7 @@ export const useIdeStore = create((set, get) => ({
     });
   },
 
-  initSandbox: async (sandboxId) => {
+  initSandbox: async (sandboxId, { previewUrl: passedPreviewUrl = '', name: passedName = '' } = {}) => {
     if (!sandboxId || sandboxId === 'undefined' || sandboxId === 'null') {
       set({
         podStatus: 'error',
@@ -174,11 +174,11 @@ export const useIdeStore = create((set, get) => ({
     }
 
     const saved = loadSavedSandboxes().find((s) => s.id === sandboxId);
-    const previewUrl = saved?.previewUrl || getPreviewBaseUrl(sandboxId);
+    const previewUrl = passedPreviewUrl || saved?.previewUrl || getPreviewBaseUrl(sandboxId);
 
     upsertSavedSandbox({
       id: sandboxId,
-      name: saved?.name || `sandbox-${sandboxId.slice(0, 8)}`,
+      name: passedName || saved?.name || `sandbox-${sandboxId.slice(0, 8)}`,
       previewUrl,
       lastOpenedAt: new Date().toISOString(),
     });

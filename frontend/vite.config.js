@@ -20,17 +20,9 @@ export default defineConfig({
       origin: /^https?:\/\/(?:.+\.)?localhost(?::\d+)?$/,
     },
     proxy: {
-      '/api/sandbox': {
+      '/api': {
         target: 'http://localhost',
-        changeOrigin: false,
-        secure: false,
-        ws: true,
-        timeout: 0,
-        proxyTimeout: 0,
-      },
-      '/api/ai': {
-        target: 'http://localhost',
-        changeOrigin: false,
+        changeOrigin: true,
         secure: false,
         ws: true,
         timeout: 0,

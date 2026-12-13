@@ -1,5 +1,5 @@
 import { ENV } from '../config/env';
-import { ApiError, apiFetch, formatHttpErrorMessage } from './httpClient';
+import { apiRequest, apiStream } from './httpClient';
 
 const CREATE_RETRY_STATUSES = new Set([502, 503, 504]);
 const CREATE_MAX_RETRIES = 3;
@@ -25,17 +25,16 @@ function sleepWithAbort(ms, signal) {
 
 /**
  * Starts a new K8s sandbox pod.
- * POST /api/sandbox/start -> proxied to http://localhost/api/sandbox/start
+ * POST /api/sandbox/api/sandbox/start -> proxied to http://localhost/api/sandbox/api/sandbox/start
  * Retries at most 3 times with backoff ONLY for 502/503/504 or network errors (never 4xx).
  * Relies on response field: `sandboxId`.
  */
-export async function startSandbox({ signal, onRetry } = {}) {
-  const url = `${ENV.SANDBOX_API_URL}/start`;
-
+export async function startSandbox({ projectId, signal, onRetry } = {}) {
   for (let attempt = 0; attempt <= CREATE_MAX_RETRIES; attempt += 1) {
     try {
-      const { data } = await apiFetch(url, {
+      const data = await apiRequest('/api/sandbox/api/sandbox/start', {
         method: 'POST',
+        body: projectId ? { projectId } : undefined,
         signal,
       });
 
@@ -95,61 +94,11 @@ function parseSseBlock(block) {
  * Events: start, plan, step, file, done (and optional error)
  */
 export async function runAiPipeline({ message, projectId, onEvent, signal }) {
-  const url = `${ENV.AI_API_URL}/pipeline`;
-  const fullUrl =
-    typeof window !== 'undefined' && window.location?.origin
-      ? new URL(url, window.location.origin).href
-      : url;
-
-  let res;
-  try {
-    res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ message, projectId }),
-      signal,
-    });
-  } catch (err) {
-    if (err?.name === 'AbortError') throw err;
-    const isTypeError = err instanceof TypeError || err?.name === 'TypeError';
-    console.error('[API ERROR]', {
-      method: 'POST',
-      url: fullUrl,
-      status: 0,
-      threwTypeError: isTypeError,
-      body: null,
-      rawError: err?.message,
-    });
-    throw new ApiError('Network error on POST /api/ai/pipeline', {
-      url: fullUrl,
-      method: 'POST',
-      status: 0,
-      isTypeError,
-      isNetworkError: true,
-    });
-  }
-
-  if (!res.ok) {
-    const errText = await res.text();
-    let errBody = errText || null;
-    let errMsg = errText;
-    try {
-      const parsed = JSON.parse(errText);
-      errBody = parsed;
-      errMsg = parsed.message || parsed.error || errText;
-    } catch {
-      // ignore
-    }
-    console.info('[API]', { method: 'POST', url: fullUrl, status: res.status, body: errBody });
-    throw new ApiError(
-      formatHttpErrorMessage(res.status, res.statusText, 'POST', '/api/ai/pipeline', errMsg),
-      { url: fullUrl, method: 'POST', status: res.status, statusText: res.statusText, data: errBody }
-    );
-  }
-
-  console.info('[API]', { method: 'POST', url: fullUrl, status: res.status, body: '[SSE stream]' });
+  const res = await apiStream(`${ENV.AI_API_URL}/pipeline`, {
+    method: 'POST',
+    body: { message, projectId },
+    signal,
+  });
 
   if (!res.body) {
     throw new Error('AI pipeline response does not contain a readable stream');

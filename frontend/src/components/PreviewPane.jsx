@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ExternalLink,
   Globe,
   Loader2,
@@ -8,7 +9,154 @@ import {
   RotateCcw,
   Smartphone,
 } from 'lucide-react';
+import { probePreviewUrl } from '../api/projects';
 import { useIdeStore } from '../store/useIdeStore';
+
+const MAX_PREVIEW_RETRIES = 4;
+const PREVIEW_RETRY_DELAY_MS = 2000;
+const PREVIEW_LOAD_TIMEOUT_MS = 5000;
+
+function PreviewFrame({ baseSrc, viewportMode, onRetry, onLoadingChange }) {
+  const [attempt, setAttempt] = useState(0);
+  const [status, setStatus] = useState('loading'); // 'loading' | 'loaded' | 'error'
+
+  const probeOkAttemptRef = useRef(-1);
+  const iframeLoadedAttemptRef = useRef(-1);
+  const retryScheduledRef = useRef(false);
+  const timersRef = useRef({ retry: null, timeout: null });
+
+  const iframeSrc = useMemo(() => {
+    if (!baseSrc) return '';
+    const sep = baseSrc.includes('?') ? '&' : '?';
+    return `${baseSrc}${sep}_a=${attempt}`;
+  }, [baseSrc, attempt]);
+
+  const clearAllTimers = useCallback(() => {
+    clearTimeout(timersRef.current.retry);
+    clearTimeout(timersRef.current.timeout);
+  }, []);
+
+  useEffect(() => {
+    onLoadingChange?.(status === 'loading');
+  }, [status, onLoadingChange]);
+
+  useEffect(() => {
+    if (!iframeSrc || status !== 'loading') return;
+
+    let active = true;
+    retryScheduledRef.current = false;
+    const controller = new AbortController();
+
+    const scheduleRetryOrFail = () => {
+      if (!active || retryScheduledRef.current) return;
+      retryScheduledRef.current = true;
+      clearTimeout(timersRef.current.timeout);
+
+      if (attempt < MAX_PREVIEW_RETRIES) {
+        timersRef.current.retry = setTimeout(() => {
+          if (active) {
+            setAttempt((prev) => prev + 1);
+          }
+        }, PREVIEW_RETRY_DELAY_MS);
+      } else {
+        setStatus('error');
+      }
+    };
+
+    timersRef.current.timeout = setTimeout(scheduleRetryOrFail, PREVIEW_LOAD_TIMEOUT_MS);
+
+    probePreviewUrl(iframeSrc, controller.signal)
+      .then(() => {
+        if (!active) return;
+        probeOkAttemptRef.current = attempt;
+        if (iframeLoadedAttemptRef.current === attempt) {
+          clearAllTimers();
+          setStatus('loaded');
+        }
+      })
+      .catch((err) => {
+        if (err?.name === 'AbortError' || !active) return;
+        scheduleRetryOrFail();
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+      clearAllTimers();
+    };
+  }, [iframeSrc, attempt, status, clearAllTimers]);
+
+  const handleLoad = () => {
+    iframeLoadedAttemptRef.current = attempt;
+    if (probeOkAttemptRef.current === attempt) {
+      clearAllTimers();
+      setStatus('loaded');
+    }
+  };
+
+  const handleError = () => {
+    if (status !== 'loading') return;
+    clearAllTimers();
+    if (attempt < MAX_PREVIEW_RETRIES) {
+      timersRef.current.retry = setTimeout(() => {
+        setAttempt((prev) => prev + 1);
+      }, PREVIEW_RETRY_DELAY_MS);
+    } else {
+      setStatus('error');
+    }
+  };
+
+  if (status === 'error') {
+    return (
+      <div className="flex flex-col items-center justify-center gap-3 p-6 text-center max-w-xs">
+        <AlertCircle className="w-6 h-6 text-red-400" />
+        <div className="text-xs text-red-400 font-medium">
+          Preview server is not responding
+        </div>
+        <p className="text-[11px] text-[#858585]">
+          The sandbox may still be starting up or the dev server has not bound to the preview port yet.
+        </p>
+        <button
+          type="button"
+          onClick={onRetry}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#0e639c] hover:bg-[#1177bb] text-white text-xs font-medium cursor-pointer"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+          Retry
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {status === 'loading' && (
+        <div className="absolute top-2 right-2 z-10 flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#252526]/90 border border-[#3c3c3c] text-[11px] text-[#cccccc] shadow">
+          <Loader2 className="w-3 h-3 animate-spin text-[#007acc]" />
+          {attempt > 0
+            ? `Starting preview... (retry ${attempt}/${MAX_PREVIEW_RETRIES})`
+            : 'Loading preview...'}
+        </div>
+      )}
+      <div
+        className={`h-full transition-all duration-200 bg-white ${
+          viewportMode === 'mobile'
+            ? 'w-[390px] max-w-full border-x border-[#333333] shadow-2xl'
+            : 'w-full'
+        }`}
+      >
+        <iframe
+          key={iframeSrc}
+          src={iframeSrc}
+          title="Sandbox Live Preview"
+          onLoad={handleLoad}
+          onError={handleError}
+          className="w-full h-full border-0 bg-white"
+        />
+      </div>
+    </>
+  );
+}
 
 export default function PreviewPane() {
   const previewUrl = useIdeStore((s) => s.previewUrl);
@@ -22,7 +170,8 @@ export default function PreviewPane() {
 
   const [pathInput, setPathInput] = useState(previewSubpath || '/');
   const [viewportMode, setViewportMode] = useState('desktop'); // 'desktop' | 'mobile'
-  const [loadedSrc, setLoadedSrc] = useState('');
+  const [iframeLoading, setIframeLoading] = useState(false);
+  const [manualRetryNonce, setManualRetryNonce] = useState(0);
 
   const fullUrl = useMemo(() => {
     if (!previewUrl) return '';
@@ -35,13 +184,16 @@ export default function PreviewPane() {
     return `${base}${cleanSub}`;
   }, [previewUrl, previewSubpath]);
 
-  const iframeSrc = useMemo(() => {
+  const baseFrameSrc = useMemo(() => {
     if (!fullUrl) return '';
     const sep = fullUrl.includes('?') ? '&' : '?';
     return `${fullUrl}${sep}_r=${previewNonce}`;
   }, [fullUrl, previewNonce]);
 
-  const iframeLoading = podStatus === 'ready' && Boolean(iframeSrc) && loadedSrc !== iframeSrc;
+  const handleManualRetry = () => {
+    setManualRetryNonce((n) => n + 1);
+    refreshPreview();
+  };
 
   const handleNavigate = (e) => {
     e.preventDefault();
@@ -92,11 +244,11 @@ export default function PreviewPane() {
           </button>
           <button
             type="button"
-            onClick={refreshPreview}
+            onClick={handleManualRetry}
             title="Refresh preview"
             className="p-1.5 rounded text-[#cccccc] hover:bg-[#37373d] cursor-pointer"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${iframeLoading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${podStatus === 'ready' && iframeLoading ? 'animate-spin' : ''}`} />
           </button>
           <a
             href={fullUrl || '#'}
@@ -144,29 +296,13 @@ export default function PreviewPane() {
             </button>
           </div>
         ) : (
-          <>
-            {iframeLoading && (
-              <div className="absolute top-2 right-2 z-10 flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#252526]/90 border border-[#3c3c3c] text-[11px] text-[#cccccc] shadow">
-                <Loader2 className="w-3 h-3 animate-spin text-[#007acc]" />
-                Loading preview...
-              </div>
-            )}
-            <div
-              className={`h-full transition-all duration-200 bg-white ${
-                viewportMode === 'mobile'
-                  ? 'w-[390px] max-w-full border-x border-[#333333] shadow-2xl'
-                  : 'w-full'
-              }`}
-            >
-              <iframe
-                key={iframeSrc}
-                src={iframeSrc}
-                title="Sandbox Live Preview"
-                onLoad={() => setLoadedSrc(iframeSrc)}
-                className="w-full h-full border-0 bg-white"
-              />
-            </div>
-          </>
+          <PreviewFrame
+            key={`${baseFrameSrc}|${manualRetryNonce}`}
+            baseSrc={baseFrameSrc}
+            viewportMode={viewportMode}
+            onRetry={handleManualRetry}
+            onLoadingChange={setIframeLoading}
+          />
         )}
       </div>
     </div>

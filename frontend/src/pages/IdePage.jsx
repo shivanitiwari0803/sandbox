@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Box,
@@ -28,6 +28,9 @@ import { loadSavedSandboxes } from '../utils/storage';
 
 export default function IdePage() {
   const { sandboxId = '' } = useParams();
+  const location = useLocation();
+  const routePreviewUrl = location.state?.previewUrl || '';
+  const routeProjectTitle = location.state?.projectTitle || '';
 
   const podStatus = useIdeStore((s) => s.podStatus);
   const podError = useIdeStore((s) => s.podError);
@@ -52,13 +55,16 @@ export default function IdePage() {
     }
 
     if (sandboxId) {
-      initSandbox(sandboxId);
+      initSandbox(sandboxId, {
+        previewUrl: routePreviewUrl,
+        name: routeProjectTitle,
+      });
     }
 
     return () => {
       resetIde();
     };
-  }, [sandboxId, initSandbox, resetIde]);
+  }, [sandboxId, routePreviewUrl, routeProjectTitle, initSandbox, resetIde]);
 
   const savedMeta = loadSavedSandboxes().find((s) => s.id === sandboxId);
   const workspaceName = savedMeta?.name || `sandbox-${sandboxId.slice(0, 8)}`;
