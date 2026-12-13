@@ -1,16 +1,19 @@
 # AI-Powered Coding Sandbox Platform
 
+# AI-Powered Coding Sandbox Platform
+
 An AI-powered coding sandbox platform designed to provide isolated, dynamically provisioned development environments where users can interact with an AI agent to create and modify application code.
 
 The platform uses Docker and Kubernetes to manage sandbox environments, Node.js microservices for backend operations, and an AI orchestration layer to enable AI-assisted code generation.
 
-\<details> \<summary>\<strong>Project Status: Work in Progress\</strong>\</summary>
+<details>
+  <summary><strong>Project Status: Work in Progress</strong></summary>
 
-This project is actively under development. Core infrastructure and sandbox orchestration are being built, while AI integration, authentication, notification handling, and end-to-end workflows are still evolving.
+  This project is actively under development. Core infrastructure and sandbox orchestration are being built, while AI integration, authentication, notification handling, and end-to-end workflows are still evolving.
 
-Features, architecture, and implementation details may change as development progresses.
+  Features, architecture, and implementation details may change as development progresses.
 
-\</details>
+</details>
 
 ## 🚀 Project Overview
 
